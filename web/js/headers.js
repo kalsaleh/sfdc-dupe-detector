@@ -35,8 +35,8 @@ const THRESHOLD = 78;
 const HIGH = 90;
 
 const ALIASES = {
-  accountId: [["salesforce account id", 100], ["sfdc account id", 100], ["crm account id", 96], ["account id", 96], ["accountid", 92]],
-  name: [["account name", 100], ["company name", 100], ["account", 86], ["company", 86], ["name", 84]],
+  accountId: [["salesforce account id", 100], ["sfdc account id", 100], ["crm account id", 96], ["account id", 96], ["accountid", 92], ["id", 94]],
+  name: [["account name", 100], ["company name", 100], ["account", 86], ["company", 86], ["name", 92]],
   website: [["company website", 100], ["website url", 98], ["website", 100], ["web site", 96], ["url", 82]],
   domain: [["domain aliases harmonic", 98], ["domain aliases", 98], ["harmonic domains", 94], ["domain text field", 96], ["website domain", 96], ["email domain", 94], ["company domain", 96], ["domain", 94]],
   linkedinUrl: [["linkedin company url", 100], ["company linkedin url", 100], ["linkedin url", 98], ["linkedin company page", 96], ["linkedin page", 92]],
@@ -122,6 +122,7 @@ export function scoreHeader(header, roleId) {
 function rejected(roleId, stripped, full) {
   const word = (form, token) => hasWord(form, token);
   if (roleId === "accountId" && ["parent", "ultimate", "owner", "user", "contact"].some((token) => word(stripped, token))) return true;
+  if (roleId === "accountId" && word(stripped, "company") && !word(stripped, "account") && !word(stripped, "salesforce") && !word(stripped, "crm")) return true;
   if (roleId === "name" && ["parent", "ultimate", "owner", "user", "type", "stage", "id", "sub"].some((token) => word(stripped, token))) return true;
   if ((roleId === "linkedinUrl" || roleId === "linkedinId") && (word(stripped, "employee") || word(full, "employee") || word(stripped, "headcount"))) return true;
   if (roleId === "linkedinUrl" && !word(stripped, "url") && !word(stripped, "page")) return true;
@@ -165,4 +166,53 @@ function aliasScore(form, alias, weight) {
     from = index + 1;
   }
   return 0;
+}
+
+const SF_ACCOUNT_ID = /^001[a-z0-9]{12}(?:[a-z0-9]{3})?$/i;
+
+export function accountExportGate(headers, rows, mapping) {
+  const idHeader = (mapping.accountId || [])[0];
+  const idIndex = idHeader ? headers.indexOf(idHeader) : -1;
+  const kept = [];
+  let missing = 0;
+  let invalid = 0;
+  const distinct = new Set();
+  for (const row of rows) {
+    if (!row.some((cell) => String(cell || "").trim())) continue;
+    const value = idIndex >= 0 ? String(row[idIndex] || "").trim() : "";
+    if (!value) {
+      missing += 1;
+      continue;
+    }
+    if (!SF_ACCOUNT_ID.test(value)) {
+      invalid += 1;
+      continue;
+    }
+    distinct.add(value.slice(0, 15).toLowerCase());
+    kept.push(row);
+  }
+  const companyKey = headers.some((header) => headerForms(header).stripped === "company id");
+  const matchOk = (mapping.name || []).length > 0
+    && ["website", "domain", "linkedinUrl", "linkedinId"].some((role) => (mapping[role] || []).length > 0);
+  const idOk = idIndex >= 0 && distinct.size >= 2;
+  const notice = (missing || invalid)
+    ? `Left out ${missing} ${missing === 1 ? "row" : "rows"} with a blank Account ID and ${invalid} ${invalid === 1 ? "row" : "rows"} whose ID is not a Salesforce Account ID. Those rows are not compared. ${kept.length} ${kept.length === 1 ? "row" : "rows"} with ${distinct.size} distinct Account ${distinct.size === 1 ? "ID" : "IDs"} remain.`
+    : "";
+  if (idOk && matchOk) {
+    return { ok: true, message: "", notice, rows: kept, distinctIds: distinct.size, missing, invalid, companyKey };
+  }
+  const parts = [];
+  if (companyKey && distinct.size === 0) {
+    parts.push("This file has no Salesforce Account IDs. A company_id column is not an Account ID. The ICP extract was deduplicated on company_id and includes rows that are not accounts, so it cannot stand in for an Account export.");
+  }
+  if (!idHeader || idIndex < 0) {
+    parts.push("Choose the Salesforce Account ID column. Account IDs are 15 or 18 characters and start with 001.");
+  }
+  if (!idOk && idIndex >= 0) {
+    parts.push(`Duplicate review needs at least two distinct Salesforce Account IDs. This file has ${distinct.size}. ${missing} ${missing === 1 ? "row has" : "rows have"} a blank ID and ${invalid} ${invalid === 1 ? "row has" : "rows have"} a value that is not an Account ID (15 or 18 characters, starting with 001). No rows were compared.`);
+  }
+  if (!matchOk) {
+    parts.push("Map the account name and at least one of website, domain, or LinkedIn.");
+  }
+  return { ok: false, message: parts.join(" "), notice: "", rows: [], distinctIds: distinct.size, missing, invalid, companyKey };
 }

@@ -24,7 +24,20 @@ node --test web/test/*.test.mjs
 
 ## Publish on Vercel
 
-Import this repository. `vercel.json` builds a static site from the `web` directory. No environment variables and no Salesforce credentials are required. After it deploys, open the site and upload the CSV there. The file still stays in the browser.
+The site Vercel should publish is the browser review app. It does not call Salesforce. No environment variables and no Salesforce credentials are required. `vercel.json` copies `web/` to `dist/` and does not install Python or start the legacy server.
+
+Import settings, if the dashboard does not pick them up from `vercel.json`:
+
+- Framework Preset: Other
+- Root Directory: `./`
+- Build Command: `node scripts/build-static.mjs`
+- Output Directory: `dist`
+- Install Command: leave empty
+- Environment variables: none
+
+Import the GitHub repository `kalsaleh/sfdc-dupe-detector`. To test this branch before it merges, choose `cursor/read-only-dupe-review-d3ac` as the production or preview branch. After deploy, open the site and upload a Salesforce Account CSV. The file stays in the browser. The header badge should read `Build 20261210a`. Hard-refresh if an older badge is showing.
+
+A file is refused when it does not contain at least two distinct Salesforce Account IDs. A `company_id` column does not count as one, and it does not reject a file that also has real Account IDs. Account IDs are 15 or 18 characters and start with `001`. Rows with a blank ID, or an ID that is not in that form, are left out of the comparison and the review says how many. The rows that do have Account IDs are still compared. Matching also needs an account name and a website, domain, or LinkedIn column.
 
 ## Salesforce writes are disabled
 

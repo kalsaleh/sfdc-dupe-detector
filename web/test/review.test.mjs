@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { BUILD } from "../js/build.js";
 import { parseCsv } from "../js/csv.js";
 import { computeScore } from "../js/fuzzy.js";
-import { suggestMapping } from "../js/headers.js";
+import { accountExportGate, suggestMapping } from "../js/headers.js";
 import { findDuplicateGroups } from "../js/match.js";
 import { sfKey } from "../js/normalize.js";
 import { buildRecords } from "../js/records.js";
@@ -447,4 +449,156 @@ test("a high name score plus a primary website is tier 1, and the name score alo
   const names = groups.find((group) => ids(group).includes("N-3") && ids(group).includes("N-4"));
   assert.ok(names);
   assert.notEqual(names.tier, 1);
+});
+
+const SALESFORCE_HEADERS = [
+  "Id",
+  "Name",
+  "Website",
+  "BillingCountry",
+  "BillingCity",
+  "BillingState",
+  "Type",
+  "Industry",
+  "OwnerId",
+  "ParentId",
+  "CreatedDate",
+  "LastModifiedDate",
+];
+
+test("maps a Salesforce Account export that uses API names", () => {
+  const { mapping } = suggestMapping(SALESFORCE_HEADERS);
+  assert.deepEqual(mapping.accountId, ["Id"]);
+  assert.deepEqual(mapping.name, ["Name"]);
+  assert.deepEqual(mapping.website, ["Website"]);
+  assert.deepEqual(mapping.country, ["BillingCountry"]);
+  assert.deepEqual(mapping.billingCity, ["BillingCity"]);
+  assert.deepEqual(mapping.billingState, ["BillingState"]);
+  assert.deepEqual(mapping.accountType, ["Type"]);
+  assert.deepEqual(mapping.industry, ["Industry"]);
+  assert.deepEqual(mapping.parentId, ["ParentId"]);
+  assert.deepEqual(mapping.created, ["CreatedDate"]);
+  assert.deepEqual(mapping.modified, ["LastModifiedDate"]);
+  assert.equal(mapping.accountId.includes("OwnerId"), false);
+  assert.equal(mapping.ownerName.includes("OwnerId"), false);
+  for (const role of ["website", "domain", "linkedinUrl", "linkedinId", "zoominfoId"]) {
+    assert.equal(mapping[role].includes("Id"), false);
+    assert.equal(mapping[role].includes("ParentId"), false);
+    assert.equal(mapping[role].includes("OwnerId"), false);
+  }
+});
+
+test("Salesforce API headers keep IHEDN out of the Orange tier 1 group", () => {
+  const ihedn = "Association Region Nord DES Auditeurs Institut DES Hautes Etudes Defense Nationale (Ihedn)";
+  const rows = [
+    ["001000000000001AAA", "Orange", "https://www.orange.com", "France", "Paris", "", "Customer", "Telecom", "005000000000001AAA", "", "2020-01-01", "2024-01-01"],
+    ["001000000000002AAA", "Orange", "https://orange.com/fr", "France", "Lyon", "", "Prospect", "Telecom", "005000000000002AAA", "001000000000001AAA", "2021-02-02", "2024-02-02"],
+    ["001000000000003AAA", ihedn, "https://orange.info", "France", "Lille", "", "Customer", "Education", "005000000000003AAA", "", "2019-03-03", "2024-03-03"],
+    ["001000000000004AAA", "NAVMAR Maritime Expertise and Consulting", "https://navmar.example", "France", "Brest", "", "Prospect", "Maritime", "005000000000004AAA", "", "2018-04-04", "2024-04-04"],
+    ["001000000000005AAA", "Siemens", "https://siemens.com", "Germany", "Munich", "", "Customer", "Industrial", "005000000000005AAA", "", "2017-01-01", "2024-05-05"],
+    ["001000000000006AAA", "Atos", "https://atos.net", "France", "Paris", "", "Prospect", "Technology", "005000000000006AAA", "", "2016-01-01", "2024-06-06"],
+    ["001000000000007AAA", "Bertelsmann", "https://bertelsmann.com", "Germany", "Guetersloh", "", "Customer", "Media", "005000000000007AAA", "", "2015-01-01", "2024-07-07"],
+  ];
+  const { mapping } = suggestMapping(SALESFORCE_HEADERS);
+  const gate = accountExportGate(SALESFORCE_HEADERS, rows, mapping);
+  assert.equal(gate.ok, true);
+  const records = buildRecords(SALESFORCE_HEADERS, rows, mapping);
+  const { groups } = findDuplicateGroups(records);
+  const ids = (group) => group.memberKeys.map((key) => records.find((record) => record.key === key).id);
+  const tier1 = groups.filter((group) => group.tier === 1);
+  assert.equal(tier1.length, 1);
+  assert.deepEqual(ids(tier1[0]).sort(), ["001000000000001AAA", "001000000000002AAA"]);
+  assert.match(tier1[0].reason, /orange\.com/);
+  assert.match(tier1[0].reason, /same name/);
+  assert.equal(tier1.some((group) => ids(group).some((id) => id.endsWith("003AAA") || id.endsWith("004AAA"))), false);
+  assert.equal(groups.some((group) => ["001000000000005AAA", "001000000000006AAA", "001000000000007AAA"].filter((id) => ids(group).includes(id)).length > 1), false);
+});
+
+test("a shared website with a different name is tier 2 for a Salesforce export", () => {
+  const headers = ["Id", "Name", "Website"];
+  const rows = [
+    ["001000000000011AAA", "Orange", "https://orange.info"],
+    ["001000000000012AAA", "Orange", "https://www.orange.info"],
+    ["001000000000013AAA", "Association Region Nord DES Auditeurs Institut DES Hautes Etudes Defense Nationale (Ihedn)", "https://orange.info/nord"],
+  ];
+  const { mapping } = suggestMapping(headers);
+  const records = buildRecords(headers, rows, mapping);
+  const { groups } = findDuplicateGroups(records);
+  const ids = (group) => group.memberKeys.map((key) => records.find((record) => record.key === key).id);
+  const tier1 = groups.filter((group) => group.tier === 1);
+  assert.equal(tier1.length, 1);
+  assert.equal(ids(tier1[0]).includes("001000000000013AAA"), false);
+  const pair = groups.find((group) => ids(group).includes("001000000000013AAA") && ids(group).includes("001000000000011AAA"));
+  assert.equal(pair.tier, 2);
+  assert.match(pair.reason, /orange\.info/);
+  assert.match(pair.reason, /names do not match/);
+});
+
+test("a company_id ICP extract is not accepted as a Salesforce Account export", () => {
+  const headers = ["company_id", "company_name", "domain", "is_crm"];
+  const rows = [
+    ["c-1", "Orange", "orange.com", "false"],
+    ["c-2", "Orange Business", "orange.com", "true"],
+    ["c-3", "IHEDN", "ihedn.fr", "false"],
+  ];
+  const { mapping } = suggestMapping(headers);
+  const gate = accountExportGate(headers, rows, mapping);
+  assert.equal(gate.ok, false);
+  assert.equal(gate.companyKey, true);
+  assert.equal(gate.distinctIds, 0);
+  assert.match(gate.message, /company_id/);
+  assert.match(gate.message, /no Salesforce Account IDs/);
+  assert.equal(mapping.accountId.includes("company_id"), false);
+});
+
+test("company_id does not reject a file that also has distinct Account IDs", () => {
+  const headers = ["Id", "company_id", "Name", "Website"];
+  const rows = [
+    ["001000000000021AAA", "c-1", "Orange", "https://orange.com"],
+    ["001000000000022AAA", "c-2", "Orange", "https://www.orange.com/fr"],
+    ["", "c-3", "IHEDN", "https://orange.com/ihedn"],
+    ["not-an-account", "c-4", "NAVMAR", "https://navmar.example"],
+  ];
+  const { mapping } = suggestMapping(headers);
+  const gate = accountExportGate(headers, rows, mapping);
+  assert.equal(gate.ok, true);
+  assert.equal(gate.companyKey, true);
+  assert.equal(gate.distinctIds, 2);
+  assert.equal(gate.missing, 1);
+  assert.equal(gate.invalid, 1);
+  assert.equal(gate.rows.length, 2);
+  assert.match(gate.notice, /blank Account ID/);
+  assert.match(gate.notice, /not a Salesforce Account ID/);
+  assert.equal(gate.message, "");
+  const records = buildRecords(headers, gate.rows, mapping);
+  const { groups } = findDuplicateGroups(records);
+  const ids = (group) => group.memberKeys.map((key) => records.find((record) => record.key === key).id);
+  assert.equal(groups.some((group) => ids(group).includes("001000000000021AAA") && group.tier === 1), true);
+  assert.equal(groups.some((group) => ids(group).some((id) => id === "" || id === "not-an-account")), false);
+});
+
+test("a few blank Account IDs do not block the rows that have them", () => {
+  const headers = ["Id", "Name", "Website"];
+  const rows = [
+    ["001000000000031AAA", "Orange", "https://orange.com"],
+    ["001000000000032AAA", "Orange", "https://orange.com"],
+  ];
+  for (let i = 0; i < 8; i += 1) rows.push(["", `Blank ${i}`, "https://blank.example"]);
+  const { mapping } = suggestMapping(headers);
+  const gate = accountExportGate(headers, rows, mapping);
+  assert.equal(gate.ok, true);
+  assert.equal(gate.rows.length, 2);
+  assert.equal(gate.missing, 8);
+  assert.match(gate.notice, /8 rows with a blank Account ID/);
+});
+
+test("the published build id is the same in the page, the worker, and the module", () => {
+  assert.equal(BUILD, "20261210a");
+  const page = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const worker = readFileSync(new URL("../js/worker.js", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  assert.match(page, new RegExp(`Build ${BUILD}`));
+  assert.match(page, new RegExp(`app\\.js\\?v=${BUILD}`));
+  assert.match(worker, new RegExp(`BUILD = "${BUILD}"`));
+  assert.match(app, new RegExp(`build\\.js\\?v=${BUILD}`));
 });

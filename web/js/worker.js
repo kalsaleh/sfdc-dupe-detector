@@ -1,8 +1,9 @@
-import { parseCsv } from "./csv.js?v=20261121a";
-import { findDuplicateGroups } from "./match.js?v=20261121a";
-import { buildRecords, toPublic } from "./records.js?v=20261121a";
+import { parseCsv } from "./csv.js?v=20261210a";
+import { accountExportGate } from "./headers.js?v=20261210a";
+import { findDuplicateGroups } from "./match.js?v=20261210a";
+import { buildRecords, toPublic } from "./records.js?v=20261210a";
 
-const BUILD = "20261121a";
+const BUILD = "20261210a";
 
 self.onmessage = async (event) => {
   const { file, mapping } = event.data;
@@ -15,7 +16,9 @@ self.onmessage = async (event) => {
     if (!parsed.headers.length) throw new Error("No header row was found in that file.");
     if (!parsed.rows.length) throw new Error("The file has headers but no data rows.");
     report(`Parsed ${parsed.rows.length.toLocaleString()} rows`, 24);
-    const records = buildRecords(parsed.headers, parsed.rows, mapping);
+    const gate = accountExportGate(parsed.headers, parsed.rows, mapping);
+    if (!gate.ok) throw new Error(gate.message);
+    const records = buildRecords(parsed.headers, gate.rows, mapping);
     report("Comparing websites, domains, and IDs", 34);
     const result = findDuplicateGroups(records, (update) => report(update.phase, update.pct));
     const publicRecords = {};
@@ -32,7 +35,7 @@ self.onmessage = async (event) => {
       build: BUILD,
       groups: result.groups,
       records: publicRecords,
-      warnings: result.warnings,
+      warnings: gate.notice ? [gate.notice, ...(result.warnings || [])] : result.warnings,
       accountCount: records.length,
       rowCount: parsed.rows.length,
     });

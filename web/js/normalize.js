@@ -88,7 +88,13 @@ export function cleanText(value) {
 }
 
 export function headerForms(raw) {
-  const lower = String(raw || "").toLowerCase().replace(/\u00a0/g, " ");
+  const expanded = String(raw || "")
+    .replace(/\u00a0/g, " ")
+    .replace(/LinkedIn/g, "Linkedin")
+    .replace(/__c\b/gi, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
+  const lower = expanded.toLowerCase();
   const stripped = lower.replace(/\([^)]*\)/g, " ");
   const norm = (value) => value.replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
   return { full: norm(lower), stripped: norm(stripped) };

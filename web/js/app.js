@@ -1,6 +1,6 @@
-import { BUILD } from "./build.js?v=20261121a";
-import { parseCsv, sampleValues } from "./csv.js?v=20261121a";
-import { familiarity, MATCH_ROLE_IDS, ROLES, suggestMapping } from "./headers.js?v=20261121a";
+import { BUILD } from "./build.js?v=20261210a";
+import { parseCsv, sampleValues } from "./csv.js?v=20261210a";
+import { familiarity, MATCH_ROLE_IDS, ROLES, suggestMapping } from "./headers.js?v=20261210a";
 
 const STORAGE_KEY = "sfdc-dupe-review-dismissed-v1";
 const PAGE_SIZE = 20;
@@ -256,11 +256,15 @@ async function acceptFile(file) {
 }
 
 async function inspectFile(file) {
+  return readSample(file, 8);
+}
+
+async function readSample(file, maxDataRows) {
   let slice = Math.min(file.size, 1024 * 1024);
-  let parsed = parseCsv(await file.slice(0, slice).text(), { maxDataRows: 8 });
+  let parsed = parseCsv(await file.slice(0, slice).text(), { maxDataRows });
   if ((parsed.headers.length < 2 || !parsed.rows.length) && slice < file.size) {
-    slice = Math.min(file.size, 5 * 1024 * 1024);
-    parsed = parseCsv(await file.slice(0, slice).text(), { maxDataRows: 8 });
+    slice = Math.min(file.size, 8 * 1024 * 1024);
+    parsed = parseCsv(await file.slice(0, slice).text(), { maxDataRows });
   }
   if (slice < file.size && parsed.rows.length) parsed.rows.pop();
   return parsed;
